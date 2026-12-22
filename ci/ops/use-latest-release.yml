@@ -1,4 +1,4 @@
-# This ops file is used for acceptance-tests
+# Used by the acceptance tests (.github/workflows/acceptance-tests.yml).
 - type: replace
   path: /releases/name=node-exporter?
   value:

@@ -1,0 +1,9 @@
+# Used by ci/scripts/acceptance-tests-bosh-docker to deploy the same
+# manifest once per stemcell OS.
+- type: replace
+  path: /name
+  value: ((deployment_name))
+
+- type: replace
+  path: /stemcells/alias=default/os
+  value: ((stemcell_os))
