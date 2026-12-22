@@ -1,0 +1,58 @@
+name: Acceptance tests
+
+'on':
+  pull_request:
+    branches:
+      - master
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: acceptance-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  acceptance-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install BOSH CLI
+        env:
+          BOSH_CLI_VERSION: 7.11.2
+          BOSH_CLI_SHA256: 839a92403901639e0e1f3130e4138c912bfd217bd1579277048fcd6bf5dee28c
+        run: |
+          mkdir -p "$RUNNER_TEMP/bosh-cli"
+          curl --fail --location --silent --show-error --retry 3 \
+            "https://github.com/cloudfoundry/bosh-cli/releases/download/v${BOSH_CLI_VERSION}/bosh-cli-${BOSH_CLI_VERSION}-linux-amd64" \
+            --output "$RUNNER_TEMP/bosh-cli/bosh"
+          echo "$BOSH_CLI_SHA256  $RUNNER_TEMP/bosh-cli/bosh" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/bosh-cli/bosh"
+          echo "$RUNNER_TEMP/bosh-cli" >> "$GITHUB_PATH"
+
+      # BOSH on Docker: https://github.com/cloudfoundry/bosh-deployment/blob/main/docs/bosh-on-docker.md
+      # Cloned outside the workspace, because create-env refuses to run inside
+      # its checkout and the release should not see it.
+      - name: Start a BOSH Director on Docker
+        run: |
+          git clone --quiet --depth 1 https://github.com/cloudfoundry/bosh-deployment.git "$RUNNER_TEMP/bosh-deployment"
+          mkdir -p "$RUNNER_TEMP/director"
+          cd "$RUNNER_TEMP/director"
+          "$RUNNER_TEMP/bosh-deployment/docker/create-env" --silent
+
+      - name: Run acceptance tests
+        run: |
+          source "$RUNNER_TEMP/director/bosh-env"
+          ci/scripts/acceptance-tests-bosh-docker
+
+      - name: Show Director logs
+        if: failure()
+        run: |
+          tail -100 "$RUNNER_TEMP/director/create-env.log" 2> /dev/null || true
+          docker ps -a

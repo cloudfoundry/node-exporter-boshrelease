@@ -53,6 +53,26 @@ $ docker run -ti --rm -v$(pwd):/repo ruby:3.2 /bin/bash
 # bundle exec rspec .
 ```
 
+### Acceptance tests
+
+The acceptance tests deploy a dev build of this release on the ubuntu-jammy
+and ubuntu-noble stemcells and check that node_exporter serves metrics. They
+need a BOSH Director on the Docker CPI, which
+[BOSH on Docker](https://github.com/cloudfoundry/bosh-deployment/blob/main/docs/bosh-on-docker.md)
+sets up:
+
+```sh
+mkdir -p ~/bosh-docker && cd ~/bosh-docker
+/path/to/bosh-deployment/docker/create-env
+source bosh-env
+cd /path/to/node-exporter-boshrelease
+ci/scripts/acceptance-tests-bosh-docker            # or: ... ubuntu-noble
+```
+
+The metrics check calls the deployed VM directly, so it works on Linux. On
+macOS, the VMs' addresses are not reachable from the host without extra setup
+(see the BOSH on Docker docs).
+
 ## License
 
 Apache License 2.0, see [LICENSE](https://github.com/cloudfoundry/node-exporter-boshrelease/blob/master/LICENSE).

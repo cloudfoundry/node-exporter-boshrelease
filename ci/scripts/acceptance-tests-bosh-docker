@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Deploys a dev build of this release on each stemcell OS and checks that
+# node_exporter runs and serves metrics.
+#
+# Usage: ci/scripts/acceptance-tests-bosh-docker [STEMCELL_OS...]
+#   default STEMCELL_OS: ubuntu-jammy ubuntu-noble
+#
+# Needs a BOSH Director on the Docker CPI in the current environment, e.g.
+# from bosh-deployment's docker/create-env:
+#   source <create-env directory>/bosh-env
+# VM IPs must be reachable from here, which they are on Linux.
+# Requires: bosh, jq, curl.
+set -euo pipefail
+
+cd "$(dirname "$0")/../.."
+
+if [[ $# -eq 0 ]]; then
+  set -- ubuntu-jammy ubuntu-noble
+fi
+
+stemcell_name() {
+  case "$1" in
+    ubuntu-jammy) echo bosh-warden-boshlite-ubuntu-jammy-go_agent ;;
+    ubuntu-noble) echo bosh-warden-boshlite-ubuntu-noble ;;
+    *) echo "unsupported stemcell OS: $1" >&2; return 1 ;;
+  esac
+}
+
+on_error() {
+  echo "----- Recent BOSH tasks"
+  bosh tasks --recent=5 --all || true
+}
+trap on_error ERR
+
+echo "----- Creating and uploading a dev release"
+bosh -n reset-release
+bosh -n create-release --force
+bosh -n upload-release --rebase
+
+for os in "$@"; do
+  if bosh stemcells --json | jq -e --arg os "$os" '.Tables[0].Rows | any(.os == $os)' > /dev/null; then
+    echo "----- ${os} stemcell already uploaded"
+  else
+    echo "----- Uploading the latest ${os} stemcell"
+    bosh -n upload-stemcell "https://bosh.io/d/stemcells/$(stemcell_name "$os")"
+  fi
+done
+
+failed=()
+for os in "$@"; do
+  deployment="node-exporter-${os#ubuntu-}"
+  echo "----- Deploying ${deployment}"
+  bosh -n -d "$deployment" deploy manifests/node-exporter.yml \
+    -o ci/ops/use-latest-release.yml \
+    -o ci/ops/acceptance.yml \
+    -v deployment_name="$deployment" \
+    -v stemcell_os="$os"
+
+  echo "----- Checking ${deployment}"
+  instances=$(bosh -d "$deployment" instances --ps --json)
+  state=$(jq -r '.Tables[0].Rows[] | select(.process == "node_exporter") | .process_state' <<<"$instances")
+  ip=$(jq -r '.Tables[0].Rows[] | select(.ips != "") | .ips' <<<"$instances" | head -1)
+  if [[ $state != running ]]; then
+    echo "FAIL: node_exporter process state on ${os} is '${state}'" >&2
+    failed+=("$os")
+    continue
+  fi
+  metrics=$(curl --silent --show-error --fail --retry 5 --retry-all-errors "http://${ip}:9100/metrics") || {
+    echo "FAIL: no metrics from http://${ip}:9100/metrics on ${os}" >&2
+    failed+=("$os")
+    continue
+  }
+  if ! grep -q '^node_exporter_build_info' <<<"$metrics"; then
+    echo "FAIL: node_exporter_build_info missing from the metrics on ${os}" >&2
+    failed+=("$os")
+    continue
+  fi
+  echo "OK: node_exporter on ${os} serves metrics on ${ip}:9100"
+done
+
+if [[ ${#failed[@]} -gt 0 ]]; then
+  echo "Acceptance tests failed on: ${failed[*]}" >&2
+  exit 1
+fi
