@@ -1,0 +1,72 @@
+name: Bump node_exporter
+
+'on':
+  schedule:
+    - cron: '37 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: bump-node-exporter
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+      - name: Install BOSH CLI
+        env:
+          BOSH_CLI_VERSION: 7.11.2
+          BOSH_CLI_SHA256: 839a92403901639e0e1f3130e4138c912bfd217bd1579277048fcd6bf5dee28c
+        run: |
+          mkdir -p "$RUNNER_TEMP/bosh-cli"
+          curl --fail --location --silent --show-error --retry 3 \
+            "https://github.com/cloudfoundry/bosh-cli/releases/download/v${BOSH_CLI_VERSION}/bosh-cli-${BOSH_CLI_VERSION}-linux-amd64" \
+            --output "$RUNNER_TEMP/bosh-cli/bosh"
+          echo "$BOSH_CLI_SHA256  $RUNNER_TEMP/bosh-cli/bosh" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/bosh-cli/bosh"
+          echo "$RUNNER_TEMP/bosh-cli" >> "$GITHUB_PATH"
+      - name: Prepare node_exporter update (no blob upload)
+        id: bump
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_DIR: ${{ runner.temp }}/blob-bump/node_exporter
+        run: ruby ci/scripts/bump-node-exporter.rb "$ARTIFACT_DIR"
+      - name: Retain binary for manual blob upload
+        if: steps.bump.outputs.changed == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: node_exporter-${{ steps.bump.outputs.version }}
+          path: ${{ steps.bump.outputs.artifact_dir }}
+          if-no-files-found: error
+          retention-days: 30
+      - name: Create or update draft PR
+        if: steps.bump.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@v8
+        with:
+          # A PR opened with GITHUB_TOKEN does not trigger other workflows.
+          # Add the CF_PROM_CI_BOT_TOKEN secret (as in prometheus-boshrelease) to get CI on bump PRs.
+          token: ${{ secrets.CF_PROM_CI_BOT_TOKEN || github.token }}
+          branch: bump/node_exporter
+          base: ${{ github.event.repository.default_branch }}
+          draft: always-true
+          committer: "cf-prometheus-ci-bot <184612680+cf-prometheus-ci-bot@users.noreply.github.com>"
+          author: "cf-prometheus-ci-bot <184612680+cf-prometheus-ci-bot@users.noreply.github.com>"
+          title: Bump node_exporter to ${{ steps.bump.outputs.version }} (blob upload pending)
+          commit-message: |
+            Bump node_exporter to ${{ steps.bump.outputs.version }}
+          body-path: ${{ steps.bump.outputs.artifact_dir }}/pr-body.md
+          add-paths: |
+            config/blobs.yml
+            packages/node_exporter/spec
+            packages/node_exporter/packaging
