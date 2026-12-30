@@ -28,6 +28,6 @@ stemcells:
 
 releases:
 - name: node-exporter
-  version: 5.8.0
-  url: https://github.com/cloudfoundry/node-exporter-boshrelease/releases/download/v5.8.0/node-exporter-5.8.0.tgz
-  sha1: fe95651a07029512516061113d4ff92c114ae58a
+  version: 5.9.0
+  url: https://github.com/cloudfoundry/node-exporter-boshrelease/releases/download/v5.9.0/node-exporter-5.9.0.tgz
+  sha1: sha256:742b00837c7b074192cfa1ac2a786d1b8a8e1db7152836739e4ac1e61a270038
